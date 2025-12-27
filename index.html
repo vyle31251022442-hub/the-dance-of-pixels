@@ -1,0 +1,241 @@
+
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Particles V20 - Tesseract Gesture Update</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; color: white; }
+        #overlay { 
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(0,0,0,0.95); display: flex; flex-direction: column; 
+            justify-content: center; align-items: center; z-index: 1000; cursor: pointer; 
+        }
+        #overlay h1 { color: #00f3ff; letter-spacing: 8px; text-shadow: 0 0 20px #00f3ff; margin-bottom: 10px; }
+        #ui { 
+            position: absolute; top: 20px; left: 20px; z-index: 100; pointer-events: none; 
+            padding: 15px; border-radius: 8px; background: rgba(0,0,0,0.5);
+            border-left: 4px solid #00f3ff; visibility: hidden; 
+        }
+        #status { color: #00f3ff; font-weight: bold; text-transform: uppercase; margin: 0 0 10px 0; }
+        #video-container { 
+            position: absolute; bottom: 20px; right: 20px; width: 160px; 
+            border: 1px solid #444; transform: scaleX(-1); border-radius: 10px; 
+            overflow: hidden; opacity: 0.6; 
+        }
+        video { width: 100%; display: block; }
+        .hint { font-size: 0.8rem; color: #bbb; line-height: 1.5; }
+    </style>
+</head>
+<body>
+<div id="overlay">
+    <h1>VŨ ĐIỆU CỦA CÁC ĐIỂM ẢNH</h1>
+    <p>CHẠM ĐỂ BẮT ĐẦU</p>
+</div>
+<div id="ui">
+    <div id="status">HỆ THỐNG SẴN SÀNG</div>
+    <div class="hint">
+        ✊ Nắm đấm: Vòng xoắn Fibonacci<br>
+        👌 OK: Fractal Tree<br>
+        🖐️ Xòe: Flower of Life<br>
+        ✌️ Say hi: Tam giác Sierpinski<br>
+        🤙 Ngón Cái + Út: Khối Tesseract<br>
+        ☝️ Ngón trỏ: Magnet
+    </div>
+</div>
+<div id="video-container"><video id="webcam" autoplay playsinline></video></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.9.1/gsap.min.js"></script>
+<script>
+const bgMusic = new Audio('https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3'); bgMusic.loop = true;
+document.getElementById('overlay').onclick = () => { 
+    document.getElementById('overlay').style.display = 'none'; 
+    document.getElementById('ui').style.visibility = 'visible';
+    bgMusic.play(); 
+};
+
+const PARTICLE_COUNT = 15000;
+let scene, camera, renderer, points, geometry, positions, targetPositions, velocities;
+let starPoints, currentMode = "IDLE", time = 0, isMagnetActive = false, hasExploded = false;
+let fingerPos = new THREE.Vector3();
+const shapes = { FIBONACCI: [], FLOWER_OF_LIFE: [], FRACTAL_TREE: [], SIERPINSKI: [], TESSERACT: [], IDLE: [] };
+
+function initThree() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 2000);
+    camera.position.z = 8;
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const starGeo = new THREE.BufferGeometry();
+    const starPosArr = new Float32Array(4000 * 3);
+    for(let i=0; i<4000*3; i++) starPosArr[i] = (Math.random()-0.5) * 120;
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPosArr, 3));
+    starPoints = new THREE.Points(starGeo, new THREE.PointsMaterial({color: 0xffffff, size: 0.04, transparent: true, opacity: 0.4}));
+    scene.add(starPoints);
+
+    geometry = new THREE.BufferGeometry();
+    positions = new Float32Array(PARTICLE_COUNT * 3);
+    targetPositions = new Float32Array(PARTICLE_COUNT * 3);
+    velocities = new Float32Array(PARTICLE_COUNT * 3);
+    for(let i=0; i<PARTICLE_COUNT*3; i++) positions[i] = (Math.random()-0.5)*50;
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    points = new THREE.Points(geometry, new THREE.PointsMaterial({color: 0x00f3ff, size: 0.035, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false}));
+    scene.add(points);
+
+    precalculateShapes();
+    morph("IDLE");
+}
+
+function precalculateShapes() {
+    for(let i=0; i<PARTICLE_COUNT; i++) shapes.IDLE.push((Math.random()-0.5)*35, (Math.random()-0.5)*25, (Math.random()-0.5)*20);
+    for(let i=0; i<PARTICLE_COUNT; i++) { 
+        const phi = i*137.5*(Math.PI/180), r = 0.045*Math.sqrt(i);
+        shapes.FIBONACCI.push(r*Math.cos(phi), r*Math.sin(phi), 0); 
+    }
+    const rC = 1.0; const centers = [{x:0, y:0}];
+    for(let i=0; i<6; i++) centers.push({x: Math.cos(i*Math.PI/3)*rC, y: Math.sin(i*Math.PI/3)*rC});
+    for(let i=0; i<6; i++) centers.push({x: Math.cos(i*Math.PI/3)*rC + Math.cos((i+1)%6*Math.PI/3)*rC, y: Math.sin(i*Math.PI/3)*rC + Math.sin((i+1)%6*Math.PI/3)*rC});
+    let idx = 0; const ptsPerC = Math.ceil(PARTICLE_COUNT / centers.length);
+    centers.forEach(c => { for(let p=0; p<ptsPerC; p++) { if(idx >= PARTICLE_COUNT) break; const a = (p/ptsPerC)*Math.PI*2; shapes.FLOWER_OF_LIFE.push(c.x+Math.cos(a)*rC, c.y+Math.sin(a)*rC, 0); idx++; }});
+
+    const treePts = [];
+    function branch(x, y, len, angle, d) {
+        if (d === 0) return;
+        const x2 = x + len * Math.cos(angle);
+        const y2 = y + len * Math.sin(angle);
+        for(let i=0; i<12; i++) treePts.push({x: x+(x2-x)*i/12, y: y+(y2-y)*i/12});
+        branch(x2, y2, len * 0.72, angle - 0.55, d - 1); 
+        branch(x2, y2, len * 0.72, angle + 0.55, d - 1);
+    }
+    branch(0, -3.8, 2.5, Math.PI/2, 11);
+    for (let i = treePts.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [treePts[i], treePts[j]] = [treePts[j], treePts[i]];
+    }
+    for(let i=0; i<PARTICLE_COUNT; i++) { 
+        const p = treePts[i % treePts.length]; 
+        shapes.FRACTAL_TREE.push(p.x+(Math.random()-0.5)*0.06, p.y+(Math.random()-0.5)*0.06, 0); 
+    }
+    const v = [[-3.5, -2.5], [3.5, -2.5], [0, 3.5]]; let cx=0, cy=0;
+    for(let i=0; i<PARTICLE_COUNT; i++) { const tv = v[Math.floor(Math.random()*3)]; cx=(cx+tv[0])/2; cy=(cy+tv[1])/2; shapes.SIERPINSKI.push(cx, cy, 0); }
+
+    const s1 = 1.4, s2 = 2.8;
+    const v_inner = [[-s1,-s1,-s1],[s1,-s1,-s1],[s1,s1,-s1],[-s1,s1,-s1],[-s1,-s1,s1],[s1,-s1,s1],[s1,s1,s1],[-s1,s1,s1]];
+    const v_outer = [[-s2,-s2,-s2],[s2,-s2,-s2],[s2,s2,-s2],[-s2,s2,-s2],[-s2,-s2,s2],[s2,-s2,s2],[s2,s2,s2],[-s2,s2,s2]];
+    const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    const tess_points = [];
+    edges.forEach(e => {
+        for(let i=0; i<150; i++) { 
+            let t=i/150; 
+            tess_points.push({x:v_inner[e[0]][0]*(1-t)+v_inner[e[1]][0]*t, y:v_inner[e[0]][1]*(1-t)+v_inner[e[1]][1]*t, z:v_inner[e[0]][2]*(1-t)+v_inner[e[1]][2]*t});
+            tess_points.push({x:v_outer[e[0]][0]*(1-t)+v_outer[e[1]][0]*t, y:v_outer[e[0]][1]*(1-t)+v_outer[e[1]][1]*t, z:v_outer[e[0]][2]*(1-t)+v_outer[e[1]][2]*t});
+        }
+    });
+    for(let i=0; i<8; i++) {
+        for(let j=0; j<150; j++) { let t=j/150; tess_points.push({x:v_inner[i][0]*(1-t)+v_outer[i][0]*t, y:v_inner[i][1]*(1-t)+v_outer[i][1]*t, z:v_inner[i][2]*(1-t)+v_outer[i][2]*t}); }
+    }
+    for(let i=0; i<PARTICLE_COUNT; i++) { const p = tess_points[i%tess_points.length]; shapes.TESSERACT.push(p.x, p.y, p.z); }
+}
+
+function morph(mode) {
+    if (currentMode === mode && mode !== "MAGNET") return;
+    currentMode = mode;
+    document.getElementById('status').innerText = mode === "IDLE" ? "BAY TỰ DO" : mode.replace("_", " ");
+    if (mode !== "MAGNET") hasExploded = false;
+    if (mode === "MAGNET") {
+        isMagnetActive = true;
+        if (!hasExploded) { for(let i=0; i<PARTICLE_COUNT*3; i++) targetPositions[i] = (Math.random()-0.5)*60; hasExploded = true; }
+        gsap.to(points.material.color, {r:1, g:0.8, b:0});
+    } else {
+        isMagnetActive = false;
+        const src = shapes[mode] || shapes.IDLE;
+        for(let i=0; i<PARTICLE_COUNT*3; i++) targetPositions[i] = src[i] || 0;
+        let c = 0x00f3ff;
+        if(mode==="FRACTAL_TREE") c=0x00ff88; 
+        else if(mode==="FLOWER_OF_LIFE") c=0xbd00ff; 
+        else if(mode==="SIERPINSKI") c=0xff8800; 
+        else if(mode==="TESSERACT") c=0x00ffff;
+        else if(mode==="FIBONACCI") c=0xffffff;
+        else if(mode==="IDLE") c=0x666666;
+        gsap.to(points.material.color, {r:new THREE.Color(c).r, g:new THREE.Color(c).g, b:new THREE.Color(c).b});
+    }
+}
+
+const hands = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.75, minTrackingConfidence: 0.75 });
+
+hands.onResults(res => {
+    if (res.multiHandLandmarks.length > 0) {
+        const lm = res.multiHandLandmarks[0];
+        const dist = (p1, p2) => Math.hypot(lm[p1].x-lm[p2].x, lm[p1].y-lm[p2].y);
+        
+        // LOGIC NHẬN DIỆN CỬ CHỈ
+        const isThumbExtended = dist(4, 2) > 0.1 && lm[4].x < lm[2].x;
+        const isPinkyUp = lm[20].y < lm[18].y; // Ngón út giơ lên
+        const othersDown = lm[8].y > lm[6].y && lm[12].y > lm[10].y && lm[16].y > lm[14].y; // Trỏ, giữa, áp út cụp
+        
+        const isTesseract = isThumbExtended && isPinkyUp && othersDown; // THAY ĐỔI TẠI ĐÂY: Ngón cái + Ngón út
+        const isFist = lm[8].y > lm[6].y && lm[12].y > lm[10].y && lm[16].y > lm[14].y && lm[20].y > lm[18].y;
+        const isOK = dist(4, 8) < 0.05 && lm[12].y < lm[10].y && lm[16].y < lm[14].y;
+        const isPointer = lm[8].y < lm[6].y && lm[12].y > lm[10].y && lm[16].y > lm[14].y && !isThumbExtended;
+        const isOpen = lm[8].y < lm[6].y && lm[12].y < lm[10].y && lm[16].y < lm[14].y && lm[20].y < lm[18].y;
+        const isVictory = lm[8].y < lm[6].y && lm[12].y < lm[10].y && lm[16].y > lm[14].y;
+
+        if (isPointer) { fingerPos.set((0.5-lm[8].x)*18, (0.5-lm[8].y)*14, 0); morph("MAGNET"); }
+        else if (isTesseract) morph("TESSERACT");
+        else if (isFist) morph("FIBONACCI");
+        else if (isOK) morph("FRACTAL_TREE");
+        else if (isOpen) morph("FLOWER_OF_LIFE");
+        else if (isVictory) morph("SIERPINSKI");
+        else morph("IDLE");
+    } else morph("IDLE");
+});
+
+const cam = new Camera(document.getElementById('webcam'), { onFrame: async () => { await hands.send({image: document.getElementById('webcam')}); }, width: 640, height: 480 });
+cam.start();
+
+initThree();
+function animate() {
+    requestAnimationFrame(animate);
+    time += 0.01;
+    const pos = geometry.attributes.position.array;
+    if (isMagnetActive) {
+        for(let i=0; i<PARTICLE_COUNT; i++) {
+            const i3 = i*3;
+            const dx = fingerPos.x - pos[i3], dy = fingerPos.y - pos[i3+1], dz = fingerPos.z - pos[i3+2];
+            const d2 = dx*dx + dy*dy + dz*dz;
+            if (d2 < 30 && d2 > 0.1) {
+                const f = 0.18 / d2;
+                velocities[i3] += dx*f; velocities[i3+1] += dy*f; velocities[i3+2] += dz*f;
+            } else {
+                pos[i3] += (targetPositions[i3]-pos[i3])*0.025;
+                pos[i3+1] += (targetPositions[i3+1]-pos[i3+1])*0.025;
+            }
+            pos[i3]+=velocities[i3]; pos[i3+1]+=velocities[i3+1]; pos[i3+2]+=velocities[i3+2];
+            velocities[i3]*=0.88; velocities[i3+1]*=0.88; velocities[i3+2]*=0.88;
+        }
+    } else {
+        const spd = currentMode === "IDLE" ? 0.02 : 0.08;
+        for(let i=0; i<PARTICLE_COUNT*3; i++) pos[i] += (targetPositions[i]-pos[i])*spd;
+        if(currentMode === "TESSERACT") { points.rotation.y = time * 0.4; points.rotation.x = time * 0.2; }
+        else { points.rotation.y *= 0.95; points.rotation.x *= 0.95; }
+    }
+    starPoints.material.opacity = 0.2 + Math.sin(time*2) * 0.2;
+    starPoints.rotation.y += 0.0003;
+    geometry.attributes.position.needsUpdate = true;
+    renderer.render(scene, camera);
+}
+animate();
+
+window.onresize = () => {
+    camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+};
+</script>
+</body>
+</html>
